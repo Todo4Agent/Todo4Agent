@@ -69,11 +69,13 @@ function groupNameOf(groupId: number): string {
       <v-spacer />
     </div>
 
-    <v-empty
+    <v-empty-state
       v-if="tasks.length === 0"
       icon="mdi-archive-outline"
       :title="t('archive.empty')"
       :text="t('archive.emptyHint')"
+      :size="64"
+      class="py-12"
     />
 
     <!-- 按归档日期分组：日期标题 + 紧凑扁平卡片列表（无时间线，窄屏省空间） -->

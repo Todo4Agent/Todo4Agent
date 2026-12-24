@@ -65,11 +65,13 @@ function overdue(task: Task): boolean {
       </v-btn>
     </div>
 
-    <v-empty
+    <v-empty-state
       v-if="groups.length === 0 && tasks.length === 0"
       icon="mdi-trash-can-outline"
       :title="t('trash.emptyTitle')"
       :text="t('trash.emptyHint')"
+      :size="64"
+      class="py-12"
     />
 
     <template v-if="groups.length > 0">

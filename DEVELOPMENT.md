@@ -97,6 +97,11 @@ Todo4Agent/
 | `.\version.ps1`                          | 将 package.json 版本同步到 tauri.conf.json 与 Cargo.toml / Cargo.lock（含 MSI 数字版本） |
 | `.\tag.ps1`                              | 按版本号打 tag 并推送，触发发布流水线（`-beta.N` 后缀为 prerelease）         |
 
+### 空态视觉约定
+
+- 列表页空态统一使用 Vuetify 原生 `<v-empty-state icon="..." :title="..." :text="..." :size="64" class="py-12" />`（如回收站、归档页）。Vuetify 没有 `v-empty` 组件，误写 `<v-empty>` 会被当作未知原生标签渲染成空白（白屏）。
+- 普通任务清单组内无任务使用 `TaskListView.vue` 自带的 `.empty-state` 结构；文案统一放 i18n（`emptyTitle` / `emptyHint` 或 `archive.empty` / `emptyHint`）。
+
 ### 自测约定
 
 - HTTP API 测试位于 `src-tauri/src/api/mod.rs` 的 `tests` 模块：直接对 `app(state)` 路由调用
