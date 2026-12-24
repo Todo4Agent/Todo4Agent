@@ -5,6 +5,7 @@ import { useDisplay } from 'vuetify'
 import type { Task } from '../types'
 import { NO_GROUP_NAME } from '../types'
 import { dateLocale, sortLocale } from '../i18n'
+import { isTaskOverdue, sortTasks, type TaskSortMode } from '../task-utils'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu.vue'
 
 const props = defineProps<{
@@ -37,40 +38,24 @@ const headingName = computed(() =>
 
 // ---------- 排序 ----------
 
-type SortMode = 'time' | 'title'
-
 /** null 表示默认顺序（后端返回的原始顺序） */
-const sortMode = ref<SortMode | null>(null)
+const sortMode = ref<TaskSortMode | null>(null)
 const sortModeLabel = computed(() => {
   if (sortMode.value === null) return t('taskList.sortDefault')
   return sortMode.value === 'time' ? t('taskList.sortTime') : t('taskList.sortTitle')
 })
 
 /** 按当前排序模式展示的任务列表（不修改原始数组） */
-const displayedTasks = computed<Task[]>(() => {
-  const list = [...props.tasks]
-  if (sortMode.value === 'time') {
-    // 按任务设置的截止时间排序：无截止时间的排最后，到期早的在前
-    list.sort((a, b) => {
-      if (a.due_at == null && b.due_at == null) return 0
-      if (a.due_at == null) return 1
-      if (b.due_at == null) return -1
-      return a.due_at.localeCompare(b.due_at)
-    })
-  } else if (sortMode.value === 'title') {
-    list.sort((a, b) => a.title.localeCompare(b.title, sortLocale.value))
-  }
-  return list
-})
+const displayedTasks = computed<Task[]>(() => sortTasks(props.tasks, sortMode.value, sortLocale.value))
 
 const sortOptions = computed(() => [
   { value: null, label: t('taskList.sortDefault') },
-  { value: 'time' as SortMode, label: t('taskList.sortTime') },
-  { value: 'title' as SortMode, label: t('taskList.sortTitle') },
+  { value: 'time' as TaskSortMode, label: t('taskList.sortTime') },
+  { value: 'title' as TaskSortMode, label: t('taskList.sortTitle') },
 ])
 
 /** 选择排序方式；null 为默认顺序 */
-function toggleSort(mode: SortMode | null) {
+function toggleSort(mode: TaskSortMode | null) {
   sortMode.value = mode
 }
 
@@ -163,9 +148,7 @@ function formatDue(iso: string): string {
 }
 
 function overdue(task: Task): boolean {
-  if (!task.due_at || task.status === 'done') return false
-  const d = new Date(task.due_at)
-  return !isNaN(d.getTime()) && d.getTime() < Date.now()
+  return isTaskOverdue(task)
 }
 </script>
 
@@ -173,7 +156,7 @@ function overdue(task: Task): boolean {
   <div>
     <div class="list-header">
       <div class="group-heading">
-        <h2 class="group-title">{{ headingName ?? t('taskList.noGroupSelected') }}</h2>
+        <h2 class="page-title mb-0">{{ headingName ?? t('taskList.noGroupSelected') }}</h2>
         <div v-if="groupDescription" class="group-desc">{{ groupDescription }}</div>
       </div>
       <div class="header-actions">
@@ -320,11 +303,6 @@ function overdue(task: Task): boolean {
 }
 .group-heading {
   min-width: 0;
-}
-.group-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
 }
 .group-desc {
   font-size: 13px;

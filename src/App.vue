@@ -41,6 +41,7 @@ import {
   updateTask,
 } from './api'
 import type { Group, Task, TaskInput } from './types'
+import { parseRoutePath, routePathOf, type ViewName } from './routes'
 import type PromptViewType from './components/PromptView.vue'
 
 const { t } = useI18n()
@@ -69,31 +70,17 @@ const groupDialogTarget = ref<Group | null>(null)
 const confirmDialog = ref(false)
 type TrashAction = 'group' | 'task' | 'purgeGroup' | 'purgeTask' | 'emptyTrash' | 'archivedTask'
 const confirmAction = ref<{ type: TrashAction; id?: number } | null>(null)
-const currentView = ref<'tasks' | 'settings' | 'mcp' | 'prompt' | 'archive' | 'trash'>('tasks')
+const currentView = ref<ViewName>('tasks')
 
 // ---------- 路径路由（保留当前页面，刷新后不回默认界面） ----------
 
-type ViewName = (typeof currentView.value)
-
-/** 从路径解析视图与分组：/group/{id}、/archive、/trash、/mcp、/prompt、/settings */
 function parseRoute(): { view: ViewName | null; groupId: number | null } {
-  const seg = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean)
-  if (seg.length === 1) {
-    const v = seg[0]
-    if (v === 'archive' || v === 'trash' || v === 'mcp' || v === 'prompt' || v === 'settings') {
-      return { view: v, groupId: null }
-    }
-  } else if (seg.length === 2 && seg[0] === 'group') {
-    const n = Number(seg[1])
-    if (Number.isInteger(n) && n > 0) return { view: 'tasks', groupId: n }
-  }
-  return { view: null, groupId: null }
+  return parseRoutePath(location.pathname)
 }
 
 /** 当前状态对应的路径 */
 function routePath(): string {
-  if (currentView.value !== 'tasks') return `/${currentView.value}`
-  return selectedGroupId.value != null ? `/group/${selectedGroupId.value}` : '/'
+  return routePathOf(currentView.value, selectedGroupId.value)
 }
 
 /** 页面生命周期内的首次路径同步：replaceState 避免首个默认分组压入多余历史记录 */

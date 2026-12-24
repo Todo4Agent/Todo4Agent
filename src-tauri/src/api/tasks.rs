@@ -81,6 +81,9 @@ pub async fn update_task(
     match db::update_task(&c, cur.0, id, &patch) {
         Ok(Some(task)) => ok_json(json!(task)),
         Ok(None) => err(StatusCode::NOT_FOUND, &tr(lang, "task-not-found")),
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            err(StatusCode::BAD_REQUEST, &tr(lang, "group-not-found"))
+        }
         Err(e) => internal(lang, e),
     }
 }

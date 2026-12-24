@@ -215,4 +215,30 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
     }
+
+    #[test]
+    fn malformed_and_edge_password_hashes_do_not_panic() {
+        for bad in [
+            "pbkdf2$",
+            "pbkdf2$1000$salt",
+            "pbkdf2$1000$salt$00$extra",
+            "pbkdf2$abc$salt$00",
+            "pbkdf2$-5$salt$00",
+            "pbkdf2$1000$salt$zz",
+            "pbkdf2$1$salt$0001",
+            "pbkdf2$999999999999$salt$00",
+        ] {
+            assert!(!verify_password("x", "salt", bad), "should reject {bad}");
+        }
+        // 旧格式字符串不以 pbkdf2$ 开头但含特殊字符：按十六进制字符串比对不 panic
+        assert!(!verify_password("x", "salt", "deadbeef"));
+
+        for pwd in ["", "密码🔐 with space", &"长密码".repeat(500)] {
+            let stored = new_password_hash(pwd);
+            assert_eq!(salt_of_hash(&stored).len(), 32);
+            assert!(verify_password(pwd, salt_of_hash(&stored), &stored));
+            assert!(!verify_password("另一个密码", salt_of_hash(&stored), &stored));
+        }
+        assert_eq!(salt_of_hash("legacyhash"), "");
+    }
 }

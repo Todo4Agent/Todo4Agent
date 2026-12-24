@@ -161,4 +161,27 @@ mod tests {
             assert_ne!(tr(Lang::Zh, key), tr(Lang::En, key), "en missing {key}");
         }
     }
+
+    #[test]
+    fn zh_and_en_ftl_key_sets_match() {
+        fn keys(src: &str) -> std::collections::BTreeSet<&str> {
+            let mut set = std::collections::BTreeSet::new();
+            for line in src.lines() {
+                if line.starts_with('#') || line.starts_with(' ') {
+                    continue;
+                }
+                if let Some((k, _)) = line.split_once('=') {
+                    let k = k.trim();
+                    assert!(!k.is_empty(), "empty fluent key in line: {line}");
+                    assert!(set.insert(k), "duplicate fluent key: {k}");
+                }
+            }
+            set
+        }
+        let zh = keys(include_str!("../../locales/zh-CN/main.ftl"));
+        let en = keys(include_str!("../../locales/en-US/main.ftl"));
+        assert!(!zh.is_empty());
+        assert!(zh.difference(&en).next().is_none(), "keys only in zh-CN: {:?}", zh.difference(&en).collect::<Vec<_>>());
+        assert!(en.difference(&zh).next().is_none(), "keys only in en-US: {:?}", en.difference(&zh).collect::<Vec<_>>());
+    }
 }

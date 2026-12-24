@@ -48,7 +48,7 @@ async function buildExtensions(cmTheme: boolean) {
     EditorView.theme({
       '&': { height: '480px', fontSize: '13px' },
       '.cm-scroller': {
-        fontFamily: "'Monaspace Neon', 'JetBrains Mono', Consolas, 'Courier New', monospace",
+        fontFamily: 'var(--app-font-mono)',
         lineHeight: '1.7',
       },
       '.cm-content': { caretColor: 'rgb(var(--v-theme-primary))' },
@@ -176,7 +176,7 @@ async function nextTickSafe() {
 <template>
   <div>
     <div class="d-flex align-center mb-4">
-      <h2 class="text-h6">{{ t('prompt.title') }}</h2>
+      <h2 class="page-title mb-0">{{ t('prompt.title') }}</h2>
       <InfoTip class="ml-2">
         {{ t('prompt.desc1') }}
         <span class="font-mono">prompt_get</span> /
@@ -262,7 +262,7 @@ async function nextTickSafe() {
   resize: vertical;
   background: transparent;
   color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
-  font-family: 'Monaspace Neon', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  font-family: var(--app-font-mono);
   font-size: 13px;
   line-height: 1.7;
 }

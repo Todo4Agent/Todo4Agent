@@ -73,9 +73,15 @@ pub struct ExportGroup {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportTask {
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default = "default_task_status")]
     pub status: String,
     pub due_at: Option<String>,
+}
+
+fn default_task_status() -> String {
+    "pending".to_string()
 }
 
 /// 任务局部更新。外层 None 表示不修改该字段；
@@ -86,7 +92,17 @@ pub struct TaskUpdate {
     pub title: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_due_at_patch")]
     pub due_at: Option<Option<String>>,
+}
+
+/// 双重 Option 字段反序列化：字段缺失走 default 为外层 None（不修改），
+/// 显式传 null 反序列化为内层 None 并包成 Some(None)（清空字段）
+fn deserialize_due_at_patch<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// 当前时间（UTC，ISO8601，秒精度，如 2026-08-22T05:00:00Z）
@@ -370,7 +386,7 @@ pub fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(
         e,
         rusqlite::Error::SqliteFailure(ref f, _)
-            if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+            if f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
     )
 }
 
@@ -580,6 +596,37 @@ mod tests {
         assert!(create_group(&c, 1, "删除组", "").is_err());
 
         drop(c);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn two_connections_share_db_changes_immediately() {
+        let path = std::env::temp_dir().join(format!(
+            "todo4agent-shared-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        {
+            let c1 = open(&path).unwrap();
+            let c2 = open(&path).unwrap();
+            let fk: i64 = c1.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+            assert_eq!(fk, 1, "每个数据库连接都应启用外键约束");
+            let admin: i64 = c1.query_row("SELECT id FROM users WHERE username='admin'", [], |r| r.get(0)).unwrap();
+
+            let token = issue_session(&c1, admin).unwrap();
+            assert_eq!(session_user_id(&c2, &token).unwrap(), Some(admin));
+            delete_session(&c2, &token).unwrap();
+            assert_eq!(session_user_id(&c1, &token).unwrap(), None);
+
+            let gid = list_groups(&c1, admin).unwrap()[0].id;
+            let t = create_task(&c1, admin, gid, "跨连接任务", "", None).unwrap();
+            assert_eq!(list_tasks(&c2, admin, Some(gid)).unwrap().len(), 1);
+
+            set_group_locked(&c2, admin, gid, true).unwrap();
+            assert_eq!(group_lock_info(&c1, admin, gid).unwrap(), Some((DEFAULT_GROUP.to_string(), true)));
+            delete_task(&c2, admin, t.id).unwrap();
+            assert!(list_tasks(&c1, admin, Some(gid)).unwrap().is_empty());
+        }
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -75,10 +75,10 @@ pub fn locked_group_names(conn: &Connection, user_id: i64) -> SqlResult<Vec<Stri
     rows.collect()
 }
 
-/// 分组是否属于该用户
+/// 分组是否属于该用户且未在回收站中
 pub fn group_owned_by(conn: &Connection, user_id: i64, group_id: i64) -> SqlResult<bool> {
     conn.query_row(
-        "SELECT 1 FROM groups WHERE id = ?1 AND user_id = ?2",
+        "SELECT 1 FROM groups WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
         params![group_id, user_id],
         |_| Ok(()),
     )

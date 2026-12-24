@@ -45,7 +45,7 @@ pub(super) fn tool_error(id: &Value, text: String) {
     );
 }
 
-fn handle(msg: &Value, conn: &Connection, user_id: i64, lang: &mut Lang) {
+fn handle(msg: &Value, conn: &Connection, user_id: i64, lang: &mut Lang, lang_forced: bool) {
     let id = msg.get("id").cloned().unwrap_or(Value::Null);
     let method = msg
         .get("method")
@@ -60,8 +60,10 @@ fn handle(msg: &Value, conn: &Connection, user_id: i64, lang: &mut Lang) {
                 .and_then(Value::as_str)
                 .unwrap_or("2025-03-26")
                 .to_string();
-            if let Some(l) = Lang::parse_tag(msg.pointer("/params/locale").and_then(Value::as_str)) {
-                *lang = l;
+            if !lang_forced {
+                if let Some(l) = Lang::parse_tag(msg.pointer("/params/locale").and_then(Value::as_str)) {
+                    *lang = l;
+                }
             }
             respond(
                 &id,
@@ -131,7 +133,9 @@ fn resolve_mcp_user(
 pub fn serve(conn: &Connection) {
     let env_user = std::env::var("TODO4AGENT_USERNAME").ok();
     let env_pass = std::env::var("TODO4AGENT_PASSWORD").ok();
-    let mut lang = Lang::from_env().unwrap_or_default();
+    let env_lang = Lang::from_env();
+    let lang_forced = env_lang.is_some();
+    let mut lang = env_lang.unwrap_or_default();
     let user_id = match resolve_mcp_user(conn, env_user.as_deref(), env_pass.as_deref(), lang) {
         Ok(uid) => uid,
         Err(msg) => {
@@ -167,7 +171,7 @@ pub fn serve(conn: &Connection) {
                 continue;
             }
         };
-        handle(&msg, conn, user_id, &mut lang);
+        handle(&msg, conn, user_id, &mut lang, lang_forced);
     }
 }
 #[cfg(test)]

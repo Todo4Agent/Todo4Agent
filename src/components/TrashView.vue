@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import type { Group, Task } from '../types'
 import { NO_GROUP_NAME } from '../types'
 import { dateLocale } from '../i18n'
+import { isTaskOverdue } from '../task-utils'
 
 defineProps<{
   /** 回收站中的分组 */
@@ -40,11 +41,9 @@ function groupNameOf(groupId: number, activeGroups: Group[]): string {
   return g.name === NO_GROUP_NAME ? t('groups.noGroup') : g.name
 }
 
-/** 未完成且已过期（与普通清单的判定一致） */
+/** 未完成且已过期（与普通清单共用 isTaskOverdue） */
 function overdue(task: Task): boolean {
-  if (!task.due_at || task.status === 'done') return false
-  const d = new Date(task.due_at)
-  return !isNaN(d.getTime()) && d.getTime() < Date.now()
+  return isTaskOverdue(task)
 }
 </script>
 
@@ -52,7 +51,7 @@ function overdue(task: Task): boolean {
   <div>
     <div class="d-flex align-center mb-4">
       <v-icon icon="mdi-trash-can-outline" class="mr-2" />
-      <h2 class="text-h6">{{ t('trash.title') }}</h2>
+      <h2 class="page-title mb-0">{{ t('trash.title') }}</h2>
       <v-spacer />
       <v-btn
         v-if="groups.length > 0 || tasks.length > 0"
@@ -65,11 +64,13 @@ function overdue(task: Task): boolean {
       </v-btn>
     </div>
 
-    <v-empty
+    <v-empty-state
       v-if="groups.length === 0 && tasks.length === 0"
       icon="mdi-trash-can-outline"
       :title="t('trash.emptyTitle')"
       :text="t('trash.emptyHint')"
+      :size="64"
+      class="py-12"
     />
 
     <template v-if="groups.length > 0">
