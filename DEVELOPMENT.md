@@ -8,7 +8,7 @@
 | 层次    | 技术           | 说明                                           |
 | ------- | -------------- | ---------------------------------------------- |
 | 桌面壳  | Tauri 2        | 跨平台桌面应用，含系统托盘（tray-icon）        |
-| 后端    | Rust（MSRV 1.85.1） | Tauri 逻辑、SQLite 数据层、MCP Server     |
+| 后端    | Rust（MSRV 1.92） | Tauri 逻辑、SQLite 数据层、MCP Server     |
 | 前端    | Vue 3 + Vite   | 桌面与 WebUI 共用同一套前端                    |
 | UI 组件 | Vuetify        | 主题跟随系统深浅色（`defaultTheme: 'system'`） |
 | 多语言  | vue-i18n（前端）/ fluent-i18n（后端） | 简体中文 / English，缺失翻译回落中文 |
@@ -19,7 +19,7 @@
 ## 2. 开发环境
 
 - Node.js ≥ 20、pnpm（或 npm）
-- Rust stable（MSRV 1.85.1+，fluent-i18n 依赖要求），Windows 需安装 Microsoft C++ Build Tools
+- Rust stable（MSRV 1.92+，Tauri 2.13 依赖要求），Windows 需安装 Microsoft C++ Build Tools
 - Tauri CLI 2.x：`pnpm add -D @tauri-apps/cli`，命令为 `pnpm tauri ...`
 - SQLite 不需要单独安装（桌面端由依赖内置）
 
