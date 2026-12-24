@@ -14,3 +14,73 @@ jobs:
     - name: Check version consistency
       shell: bash
       run: bash ci/check-version.sh "$(node -p "require('./package.json').version")"
+
+  frontend-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: setup pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        version: 11
+
+    - name: setup node
+      uses: actions/setup-node@v7
+      with:
+        # Node 22.18+ 才能无 flag 直接运行 pnpm test:web 中的 .ts 测试导入；与 Release 保持 26
+        node-version: 26
+        cache: pnpm
+
+    - name: install dependencies
+      run: pnpm install --frozen-lockfile
+
+    - name: frontend unit tests
+      run: pnpm test:web
+
+    - name: type check
+      run: pnpm exec vue-tsc --noEmit
+
+    - name: build frontend
+      run: pnpm build
+
+  backend-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: install dependencies (ubuntu)
+      run: bash ci/linux-deps.sh
+
+    - name: setup pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        version: 11
+
+    - name: setup node
+      uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: pnpm
+
+    - name: install frontend dependencies and build dist
+      run: |
+        pnpm install --frozen-lockfile
+        # rust-embed 编译期要求 ../dist 存在，SPA 回退测试也会断言内嵌 index.html 与 favicon
+        pnpm build
+
+    - name: install Rust stable
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: rust cache
+      uses: swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
+
+    - name: cargo test (unit + MCP stdio integration)
+      working-directory: src-tauri
+      env:
+        RUST_BACKTRACE: 1
+      run: cargo test

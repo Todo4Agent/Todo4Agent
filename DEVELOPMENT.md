@@ -18,7 +18,7 @@
 
 ## 2. 开发环境
 
-- Node.js ≥ 20、pnpm（或 npm）
+- Node.js ≥ 20、pnpm（或 npm）（运行 `pnpm test:web` 需 Node ≥ 22.18 原生 TS 类型擦除；CI 统一用 Node 26）
 - Rust stable（MSRV 1.92+，Tauri 2.13 依赖要求），Windows 需安装 Microsoft C++ Build Tools
 - Tauri CLI 2.x：`pnpm add -D @tauri-apps/cli`，命令为 `pnpm tauri ...`
 - SQLite 不需要单独安装（桌面端由依赖内置）
@@ -121,6 +121,7 @@ Todo4Agent/
   stdin/stdout 上逐条交互（断言响应 `id` 一一对应，可捕获漏 `return` 导致的一请求多响应），覆盖全部工具、
   锁定原子拒绝、多用户隔离、`TODO4AGENT_LANG` 强制语言优先级。注意集成测试运行的是非 `cfg(test)` 二进制，
   PBKDF2 走正式 60 万次迭代，单次进程启动登录约数秒属正常现象；测试数据库放系统临时目录并在 `Drop` 清理。
+- PR 检查流水线 `.github/workflows/check.yml` 包含三个 job：`version-consistency`、`frontend-test`（`pnpm test:web`、`vue-tsc --noEmit`、`pnpm build`）与 `backend-test`（安装 Linux 依赖并先 `pnpm build` 生成 `dist/` 供 `rust-embed` 内嵌与 SPA 测试使用，再跑 `cargo test`）。后端测试依赖前端构建产物，本地或 CI 手动跑 `cargo test` 前若缺 `dist/` 需先 `pnpm build`。
 - 前端单元测试位于 `tests/*.test.mjs`，由 `pnpm test:web` 调用 Node 内置测试运行器执行（Node ≥ 22.18 原生类型擦除，
   测试文件只写可擦除 TS 语法且不依赖 DOM）。可测的纯逻辑抽到无 Vue 依赖的 `src/routes.ts`（路径解析与生成）与
   `src/task-utils.ts`（排序、逾期判定、ISO 与本地时间互转、任务输入构造、导入 JSON 校验、导出文件名）中，
