@@ -99,7 +99,7 @@ async function copyConfig() {
 
 <template>
   <div>
-    <h2 class="text-h6 mb-1">{{ t('mcp.title') }}</h2>
+    <h2 class="page-title mb-1">{{ t('mcp.title') }}</h2>
     <p class="text-body-2 text-medium-emphasis mb-4">{{ t('mcp.subtitle') }}</p>
 
     <v-card class="mb-4">
@@ -193,7 +193,7 @@ async function copyConfig() {
 /* 代码字体：Shiki 高亮块（.shiki code）与高亮不可用时的纯文本回退（pre.code-block） */
 .shiki code,
 pre.code-block {
-  font-family: 'Monaspace Neon', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  font-family: var(--app-font-mono);
 }
 
 /* 高亮不可用时的纯文本回退：深色主题用近黑面板色，浅色沿用 surface-variant */

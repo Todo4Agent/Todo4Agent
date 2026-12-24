@@ -52,7 +52,7 @@ function overdue(task: Task): boolean {
   <div>
     <div class="d-flex align-center mb-4">
       <v-icon icon="mdi-trash-can-outline" class="mr-2" />
-      <h2 class="text-h6">{{ t('trash.title') }}</h2>
+      <h2 class="page-title mb-0">{{ t('trash.title') }}</h2>
       <v-spacer />
       <v-btn
         v-if="groups.length > 0 || tasks.length > 0"

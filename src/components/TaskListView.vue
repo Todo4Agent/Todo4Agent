@@ -173,7 +173,7 @@ function overdue(task: Task): boolean {
   <div>
     <div class="list-header">
       <div class="group-heading">
-        <h2 class="group-title">{{ headingName ?? t('taskList.noGroupSelected') }}</h2>
+        <h2 class="page-title mb-0">{{ headingName ?? t('taskList.noGroupSelected') }}</h2>
         <div v-if="groupDescription" class="group-desc">{{ groupDescription }}</div>
       </div>
       <div class="header-actions">
@@ -320,11 +320,6 @@ function overdue(task: Task): boolean {
 }
 .group-heading {
   min-width: 0;
-}
-.group-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
 }
 .group-desc {
   font-size: 13px;

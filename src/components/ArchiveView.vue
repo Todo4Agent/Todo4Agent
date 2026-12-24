@@ -61,7 +61,7 @@ function groupNameOf(groupId: number): string {
   <div>
     <div class="d-flex align-center mb-4">
       <v-icon icon="mdi-archive-outline" class="mr-2" />
-      <h2 class="text-h6">{{ t('archive.title') }}</h2>
+      <h2 class="page-title mb-0">{{ t('archive.title') }}</h2>
       <InfoTip :text="t('archive.hint')" />
       <v-chip v-if="tasks.length > 0" size="small" variant="tonal" class="ml-3">
         {{ t('archive.taskCount', { n: tasks.length }) }}

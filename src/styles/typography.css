@@ -1,0 +1,39 @@
+/*
+ * 全局字体与标题层级：所有界面文字（Vuetify 组件、原生 h2/p、代码块、font-mono）
+ * 统一走 --app-font-sans / --app-font-mono，避免 Roboto 缺失导致中英文回退不一致，
+ * 或等宽代码里中文回退成宋体。
+ */
+
+:root {
+  --app-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+  --app-font-mono: "Monaspace Neon", "JetBrains Mono", "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", monospace;
+  --v-font-body: var(--app-font-sans);
+  --v-font-heading: var(--app-font-sans);
+}
+
+html,
+body {
+  font-family: var(--app-font-sans);
+}
+
+/* 统一各页面主标题：20px / 600，配合 Vuetify 的 mb-0 / mb-1 控制下方间距 */
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: normal;
+  margin-top: 0;
+  font-family: var(--app-font-sans);
+}
+
+/* Vuetify 没有内置 font-mono 工具类；提高作用域权重确保覆盖 v-chip 等组件字体 */
+.v-application .font-mono,
+.font-mono {
+  font-family: var(--app-font-mono);
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--app-font-mono);
+}

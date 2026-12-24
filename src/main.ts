@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createVuetify } from 'vuetify'
 import 'vuetify/styles'
+import './styles/typography.css'
 import '@mdi/font/css/materialdesignicons.css'
 // 代码块统一字体（Agent 接入页配置示例、提示词编辑器）
 import '@fontsource/monaspace-neon/400.css'

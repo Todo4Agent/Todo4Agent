@@ -97,6 +97,15 @@ Todo4Agent/
 | `.\version.ps1`                          | 将 package.json 版本同步到 tauri.conf.json 与 Cargo.toml / Cargo.lock（含 MSI 数字版本） |
 | `.\tag.ps1`                              | 按版本号打 tag 并推送，触发发布流水线（`-beta.N` 后缀为 prerelease）         |
 
+### 字体与标题约定
+
+- 全局字体统一定义在 `src/styles/typography.css`（在 `main.ts` 中紧随 `vuetify/styles` 导入）：
+  `--app-font-sans`（中文 PingFang SC / 微软雅黑 / 思源黑体，英文 Segoe UI / 系统 UI 字体）与
+  `--app-font-mono`（Monaspace Neon + 中文无衬线回退，避免代码内中文掉回宋体）。Vuetify 的
+  `--v-font-body` 与 `--v-font-heading` 均指向 `--app-font-sans`，不要另起字体栈。
+- 各页面 `<h2>` 主标题统一用 `.page-title`（20px / 600，配 `mb-0` 或 `mb-1`），不再各页单独写 `text-h6` 或自定义字号。
+- 等宽文字（工具名、端口、路径、命令 chip）使用全局 `.font-mono` 类（Vuetify 本身不提供该类，由 `typography.css` 定义）。
+
 ### 空态视觉约定
 
 - 列表页空态统一使用 Vuetify 原生 `<v-empty-state icon="..." :title="..." :text="..." :size="64" class="py-12" />`（如回收站、归档页）。Vuetify 没有 `v-empty` 组件，误写 `<v-empty>` 会被当作未知原生标签渲染成空白（白屏）。

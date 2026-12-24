@@ -237,7 +237,7 @@ async function changePassword() {
 
 <template>
   <div>
-    <h2 class="text-h6 mb-1">{{ t('settings.title') }}</h2>
+    <h2 class="page-title mb-1">{{ t('settings.title') }}</h2>
     <p class="text-body-2 text-medium-emphasis mb-4">{{ t('settings.subtitle') }}</p>
 
     <v-card class="mb-4">
