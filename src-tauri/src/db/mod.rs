@@ -73,9 +73,15 @@ pub struct ExportGroup {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportTask {
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default = "default_task_status")]
     pub status: String,
     pub due_at: Option<String>,
+}
+
+fn default_task_status() -> String {
+    "pending".to_string()
 }
 
 /// 任务局部更新。外层 None 表示不修改该字段；
@@ -86,7 +92,17 @@ pub struct TaskUpdate {
     pub title: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_due_at_patch")]
     pub due_at: Option<Option<String>>,
+}
+
+/// 双重 Option 字段反序列化：字段缺失走 default 为外层 None（不修改），
+/// 显式传 null 反序列化为内层 None 并包成 Some(None)（清空字段）
+fn deserialize_due_at_patch<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// 当前时间（UTC，ISO8601，秒精度，如 2026-08-22T05:00:00Z）

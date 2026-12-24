@@ -91,10 +91,25 @@ Todo4Agent/
 | `cargo run --manifest-path src-tauri/Cargo.toml -- serve --port 8080` | 指定端口无界面启动（`--port` 本次运行有效，优先于设置页配置） |
 | `pnpm tauri dev`                         | 桌面开发模式（后端 3000 + 窗口加载 Vite 3001）                               |
 | `pnpm tauri build`                       | 打包当前平台安装包                                                           |
-| `cargo test`（src-tauri 下）             | 运行 Rust 单元测试                                                           |
+| `cargo test`（src-tauri 下）             | 运行全部 Rust 测试：各模块 `#[cfg(test)]` 单元测试（含 axum `oneshot` HTTP 接口测试）与 `tests/` 集成测试 |
+| `cargo test --test mcp_stdio`（src-tauri 下） | 仅运行 MCP stdio 子进程端到端测试（真实启动二进制收发 JSON-RPC）                |
 | `.\run.ps1 [-Web\|-Serve\|-Mcp\|-Build]` | 开发一键启动：默认桌面模式，参数切换模式，自动处理终端编码                   |
 | `.\version.ps1`                          | 将 package.json 版本同步到 tauri.conf.json 与 Cargo.toml / Cargo.lock（含 MSI 数字版本） |
 | `.\tag.ps1`                              | 按版本号打 tag 并推送，触发发布流水线（`-beta.N` 后缀为 prerelease）         |
+
+### 自测约定
+
+- HTTP API 测试位于 `src-tauri/src/api/mod.rs` 的 `tests` 模块：直接对 `app(state)` 路由调用
+  `tower::ServiceExt::oneshot`（使用 `db::test_conn()` 内存库，不监听真实端口、不写磁盘），覆盖认证门控、
+  多用户隔离、分组/任务/锁定、归档/回收站、导入导出、提示词、设置与 SPA 静态回退；未匹配的 `/api/*` 返回 404。
+- MCP 端到端测试位于 `src-tauri/tests/mcp_stdio.rs`：以子进程启动真实二进制，用 `McpClient` 在
+  stdin/stdout 上逐条交互（断言响应 `id` 一一对应，可捕获漏 `return` 导致的一请求多响应），覆盖全部工具、
+  锁定原子拒绝、多用户隔离、`TODO4AGENT_LANG` 强制语言优先级。注意集成测试运行的是非 `cfg(test)` 二进制，
+  PBKDF2 走正式 60 万次迭代，单次进程启动登录约数秒属正常现象；测试数据库放系统临时目录并在 `Drop` 清理。
+- 任务更新边界约定（HTTP / MCP / DB 一致）：`due_at` 显式 `null` 清空、字段缺省不修改（`TaskUpdate.due_at`
+  自定义反序列化）；`group_id` 目标必须是本人未删除的活动分组（先校验任务归属再校验目标分组，越权任务返回
+  404 / 工具不存在，目标分组非法返回 400 / `group-not-found`）；描述字段统一 trim；MCP `task_list` 的
+  `include_archived` 在指定 `group_id` 时只追加该分组的归档任务。
 
 WebUI 与桌面端必须共享同一套功能与数据，禁止出现两套业务逻辑。后端 HTTP 服务固定监听
 3000 端口（被占用时顺延至 3010），生产环境 WebUI 即该端口；开发环境 Vite 监听 3001，

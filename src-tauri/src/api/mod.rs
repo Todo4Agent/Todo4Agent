@@ -160,6 +160,8 @@ fn api_router(state: SharedState) -> Router {
         .route("/auth/register", post(auth_register))
         .route("/auth/logout", post(auth_logout))
         .route("/auth/password", post(auth_password))
+        // 未匹配的 /api 路径直接返回 404 JSON，避免落进外层 SPA 的 index.html 回退
+        .fallback(|| async { err(StatusCode::NOT_FOUND, "Not Found") })
         .with_state(state)
 }
 
@@ -303,4 +305,425 @@ pub fn spawn_server(port_override: Option<u16>, app_handle: tauri::AppHandle) ->
         });
     });
     rx.recv().expect("服务线程启动失败")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    fn test_state() -> SharedState {
+        let (conn, _admin) = db::test_conn();
+        let (shutdown, _rx) = watch::channel(false);
+        Arc::new(AppState {
+            db: Mutex::new(conn),
+            effective_port: 3999,
+            app_handle: None,
+            shutdown,
+            respawn: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    async fn raw_req(
+        router: &Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        lang: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut b = axum::http::Request::builder().method(method).uri(uri);
+        if let Some(t) = token {
+            b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        if let Some(l) = lang {
+            b = b.header(header::ACCEPT_LANGUAGE, l);
+        }
+        let req = match body {
+            Some(v) => b
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(v.to_string()))
+                .unwrap(),
+            None => b.body(axum::body::Body::empty()).unwrap(),
+        };
+        let resp = router.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = to_bytes(resp.into_body(), 16 * 1024 * 1024).await.unwrap();
+        (status, headers, bytes.to_vec())
+    }
+
+    async fn req(
+        router: &Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let (s, _h, bytes) = raw_req(router, method, uri, token, None, body).await;
+        let v = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        (s, v)
+    }
+
+    async fn login(router: &Router, username: &str, password: &str) -> String {
+        let (s, v) = req(router, "POST", "/api/auth/login", None, Some(json!({
+            "username": username, "password": password
+        }))).await;
+        assert_eq!(s, StatusCode::OK, "login failed: {v}");
+        v["token"].as_str().unwrap().to_string()
+    }
+
+    async fn get_admin_token(router: &Router) -> String {
+        login(router, "admin", "admin123").await
+    }
+
+    #[tokio::test]
+    async fn public_and_protected_routes_and_spa_fallback() {
+        let st = test_state();
+        let r = app(st);
+
+        // 未登录访问受保护接口：401，语言随 Accept-Language
+        let (s, _, body) = raw_req(&r, "GET", "/api/groups", None, None, None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        assert!(String::from_utf8_lossy(&body).contains("未登录"));
+        let (_, _, body_en) = raw_req(&r, "GET", "/api/groups", None, Some("en-US"), None).await;
+        let err_zh: Value = serde_json::from_slice(&body).unwrap();
+        let err_en: Value = serde_json::from_slice(&body_en).unwrap();
+        assert_ne!(err_zh["error"], err_en["error"]);
+        assert!(err_en["error"].as_str().unwrap().is_ascii());
+
+        // 公开认证接口、未知 /api 路径（带 token 后 404 而非 SPA HTML）
+        let (s, v) = req(&r, "GET", "/api/auth/status", None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v["username"].is_null());
+
+        let token = get_admin_token(&r).await;
+        let (s, _) = req(&r, "GET", "/api/definitely-missing", Some(&token), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // SPA 前端路径无需认证，回退 index.html 且禁缓存
+        let (s, h, body) = raw_req(&r, "GET", "/group/123", None, None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(h.get(header::CONTENT_TYPE).unwrap().to_str().unwrap().starts_with("text/html"));
+        assert_eq!(h.get(header::CACHE_CONTROL).unwrap(), "no-cache");
+        assert!(String::from_utf8_lossy(&body).to_lowercase().contains("<html"));
+
+        // favicon 静态资源可直接访问
+        let (s, h, _) = raw_req(&r, "GET", "/favicon.ico", None, None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(h.get(header::CONTENT_TYPE).unwrap().to_str().unwrap().contains("icon"));
+    }
+
+    #[tokio::test]
+    async fn login_status_logout_and_bearer_variants() {
+        let r = app(test_state());
+
+        let (s, _) = req(&r, "POST", "/api/auth/login", None, Some(json!({"username":"admin","password":"wrong"}))).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+        let token = get_admin_token(&r).await;
+        assert_eq!(token.len(), 48);
+
+        let (s, v) = req(&r, "GET", "/api/auth/status", Some(&token), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["username"], "admin");
+        assert_eq!(v["default_password"], true);
+
+        // 非标准 Bearer 大小写或错误 token 不通过认证
+        let (s, _, _) = raw_req(&r, "GET", "/api/groups", None, None, None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let lower = axum::http::Request::builder()
+            .method("GET")
+            .uri("/api/groups")
+            .header(header::AUTHORIZATION, format!("bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(r.clone().oneshot(lower).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+        let (s, _) = req(&r, "POST", "/api/auth/logout", Some(&token), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = req(&r, "GET", "/api/groups", Some(&token), None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn register_rules_and_allow_register_setting() {
+        let r = app(test_state());
+
+        let (s, _) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":"   ","password":"pass1234"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":"bob","password":"abc"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let (s, v) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":" bob ","password":"pass1234"}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["username"], "bob");
+        let bob_token = v["token"].as_str().unwrap().to_string();
+
+        // 新用户自带「无分组」，组名首尾空白被 trim 后判重
+        let (s, v) = req(&r, "GET", "/api/groups", Some(&bob_token), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(v["groups"][0]["name"], db::NO_GROUP);
+
+        let (s, _) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":"bob","password":"pass1234"}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        // 关闭注册后拒绝，但已有用户仍可登录
+        let admin_token = get_admin_token(&r).await;
+        let (s, _) = req(&r, "PATCH", "/api/settings", Some(&admin_token), Some(json!({"allow_register": false}))).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, v) = req(&r, "GET", "/api/auth/status", None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["allow_register"], false);
+        let (s, _) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":"carol","password":"pass1234"}))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(login(&r, "bob", "pass1234").await.len(), 48);
+    }
+
+    #[tokio::test]
+    async fn user_isolation_and_cross_user_operations_rejected() {
+        let r = app(test_state());
+        let admin_token = get_admin_token(&r).await;
+        let (_, bv) = req(&r, "POST", "/api/auth/register", None, Some(json!({"username":"eve","password":"pass1234"}))).await;
+        let eve_token = bv["token"].as_str().unwrap().to_string();
+
+        let (_, g) = req(&r, "POST", "/api/groups", Some(&admin_token), Some(json!({"name":"Admin专属","description":"秘密"}))).await;
+        let admin_gid = g["id"].as_i64().unwrap();
+        let (_, t) = req(&r, "POST", "/api/tasks", Some(&admin_token), Some(json!({"group_id":admin_gid,"title":"Admin任务"}))).await;
+        let admin_tid = t["id"].as_i64().unwrap();
+
+        // eve 看不到 admin 的分组与任务（自己的任务列表为空）
+        let (_, v) = req(&r, "GET", "/api/groups", Some(&eve_token), None).await;
+        assert!(v["groups"].as_array().unwrap().iter().all(|x| x["id"] != admin_gid));
+        let (_, v) = req(&r, "GET", "/api/tasks", Some(&eve_token), None).await;
+        assert!(v["tasks"].as_array().unwrap().is_empty());
+
+        // eve 对 admin 资源的所有操作都失败且不生效
+        assert_eq!(req(&r, "PATCH", &format!("/api/groups/{admin_gid}"), Some(&eve_token), Some(json!({"name":"劫持"}))).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "DELETE", &format!("/api/groups/{admin_gid}"), Some(&eve_token), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "PATCH", &format!("/api/tasks/{admin_tid}"), Some(&eve_token), Some(json!({"title":"劫持","group_id":1}))).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "DELETE", &format!("/api/tasks/{admin_tid}"), Some(&eve_token), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{admin_tid}/archive"), Some(&eve_token), None).await.0, StatusCode::NOT_FOUND);
+
+        // 创建到他人分组返回 400；移动 admin 的任务到他人分组也返回 400 且不修改标题
+        assert_eq!(req(&r, "POST", "/api/tasks", Some(&admin_token), Some(json!({"group_id":99999,"title":"x"}))).await.0, StatusCode::BAD_REQUEST);
+        let eve_gid = req(&r, "GET", "/api/groups", Some(&eve_token), None).await.1["groups"][0]["id"].as_i64().unwrap();
+        let (s, _) = req(&r, "PATCH", &format!("/api/tasks/{admin_tid}"), Some(&admin_token), Some(json!({"group_id":eve_gid,"title":"越权"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let (_, v) = req(&r, "GET", "/api/tasks", Some(&admin_token), None).await;
+        let task = v["tasks"].as_array().unwrap().iter().find(|x| x["id"] == admin_tid).unwrap();
+        assert_eq!(task["title"], "Admin任务");
+        assert_eq!(task["group_id"], admin_gid);
+    }
+
+    #[tokio::test]
+    async fn group_crud_and_no_group_rules_and_locked_ui_edit() {
+        let r = app(test_state());
+        let token = get_admin_token(&r).await;
+
+        assert_eq!(req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":"  "}))).await.0, StatusCode::BAD_REQUEST);
+        let (s, g) = req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":" 工作 ","description":" 备注 "}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(g["name"], "工作");
+        assert_eq!(g["description"], "备注");
+        let gid = g["id"].as_i64().unwrap();
+
+        assert_eq!(req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":"工作"}))).await.0, StatusCode::CONFLICT);
+        assert_eq!(req(&r, "PATCH", &format!("/api/groups/{gid}"), Some(&token), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(req(&r, "PATCH", &format!("/api/groups/{gid}"), Some(&token), Some(json!({"name":"快速清单"}))).await.0, StatusCode::CONFLICT);
+
+        let (_, groups) = req(&r, "GET", "/api/groups", Some(&token), None).await;
+        let no_group_id = groups["groups"].as_array().unwrap().iter().find(|x| x["name"] == db::NO_GROUP).unwrap()["id"].as_i64().unwrap();
+        assert_eq!(req(&r, "PATCH", &format!("/api/groups/{no_group_id}"), Some(&token), Some(json!({"name":"改名"}))).await.0, StatusCode::CONFLICT);
+        assert_eq!(req(&r, "PATCH", &format!("/api/groups/{no_group_id}"), Some(&token), Some(json!({"locked":true}))).await.0, StatusCode::CONFLICT);
+        assert_eq!(req(&r, "DELETE", &format!("/api/groups/{no_group_id}"), Some(&token), None).await.0, StatusCode::CONFLICT);
+        assert_eq!(req(&r, "DELETE", &format!("/api/groups/{no_group_id}/purge"), Some(&token), None).await.0, StatusCode::CONFLICT);
+
+        // 锁定后界面（HTTP）仍可正常增改任务
+        let (_, g) = req(&r, "PATCH", &format!("/api/groups/{gid}"), Some(&token), Some(json!({"locked":true}))).await;
+        assert_eq!(g["locked"], true);
+        let (s, t) = req(&r, "POST", "/api/tasks", Some(&token), Some(json!({"group_id":gid,"title":"锁定组内界面任务"}))).await;
+        assert_eq!(s, StatusCode::OK);
+        let tid = t["id"].as_i64().unwrap();
+        assert_eq!(req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({"status":"done"}))).await.0, StatusCode::OK);
+
+        // 分组与任务排序接口校验空列表
+        assert_eq!(req(&r, "POST", "/api/groups/reorder", Some(&token), Some(json!({"group_ids":[]}))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(req(&r, "POST", "/api/tasks/reorder/9999", Some(&token), Some(json!({"task_ids":[tid]}))).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/reorder/{gid}"), Some(&token), Some(json!({"task_ids":[tid]}))).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn task_crud_and_due_at_clear_over_http() {
+        let r = app(test_state());
+        let token = get_admin_token(&r).await;
+        let gid = req(&r, "GET", "/api/groups", Some(&token), None).await.1["groups"][0]["id"].as_i64().unwrap();
+
+        assert_eq!(req(&r, "POST", "/api/tasks", Some(&token), Some(json!({"group_id":gid,"title":"   "}))).await.0, StatusCode::BAD_REQUEST);
+        let (s, t) = req(&r, "POST", "/api/tasks", Some(&token), Some(json!({
+            "group_id": gid, "title": "  有截止时间的任务  ", "description": " 说明 ", "due_at": "2026-12-31T15:00:00Z"
+        }))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(t["title"], "有截止时间的任务");
+        assert_eq!(t["description"], "说明");
+        let tid = t["id"].as_i64().unwrap();
+
+        assert_eq!(req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({"status":"invalid"}))).await.0, StatusCode::BAD_REQUEST);
+
+        // 空 patch 不改业务字段；due_at null 清空截止时间
+        let (_, v) = req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({}))).await;
+        assert_eq!(v["due_at"], "2026-12-31T15:00:00Z");
+        let (s, v) = req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({"due_at":null}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v["due_at"].is_null(), "due_at should be cleared, got {v}");
+
+        // due_at 类型错误返回 4xx
+        let (s, _, _) = raw_req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), None, Some(json!({"due_at":123}))).await;
+        assert!(s.is_client_error());
+
+        // 移动分组到不存在的 id 返回 400 而非 500
+        assert_eq!(req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({"group_id":424242}))).await.0, StatusCode::BAD_REQUEST);
+
+        assert_eq!(req(&r, "DELETE", &format!("/api/tasks/{tid}"), Some(&token), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "DELETE", &format!("/api/tasks/{tid}"), Some(&token), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(req(&r, "PATCH", &format!("/api/tasks/{tid}"), Some(&token), Some(json!({"title":"x"}))).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn archive_and_trash_lifecycle_over_http() {
+        let r = app(test_state());
+        let token = get_admin_token(&r).await;
+
+        let gid = req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":"项目甲"}))).await.1["id"].as_i64().unwrap();
+        let t = req(&r, "POST", "/api/tasks", Some(&token), Some(json!({"group_id":gid,"title":"归档我"}))).await.1;
+        let tid = t["id"].as_i64().unwrap();
+
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/archive"), Some(&token), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/archive"), Some(&token), None).await.0, StatusCode::NOT_FOUND);
+        assert!(req(&r, "GET", &format!("/api/tasks?group_id={gid}"), Some(&token), None).await.1["tasks"].as_array().unwrap().is_empty());
+        assert_eq!(req(&r, "GET", "/api/archive", Some(&token), None).await.1["tasks"].as_array().unwrap().len(), 1);
+
+        // 归档后删除再恢复，保持归档态
+        assert_eq!(req(&r, "DELETE", &format!("/api/tasks/{tid}"), Some(&token), None).await.0, StatusCode::OK);
+        assert!(req(&r, "GET", "/api/archive", Some(&token), None).await.1["tasks"].as_array().unwrap().is_empty());
+        assert_eq!(req(&r, "GET", "/api/trash", Some(&token), None).await.1["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/restore"), Some(&token), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "GET", "/api/archive", Some(&token), None).await.1["tasks"].as_array().unwrap().len(), 1);
+
+        // 取消归档、再删除并彻底删除
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/unarchive"), Some(&token), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/unarchive"), Some(&token), None).await.0, StatusCode::NOT_FOUND);
+        req(&r, "DELETE", &format!("/api/tasks/{tid}"), Some(&token), None).await;
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/restore"), Some(&token), None).await.0, StatusCode::OK);
+        req(&r, "DELETE", &format!("/api/tasks/{tid}"), Some(&token), None).await;
+        assert_eq!(req(&r, "DELETE", &format!("/api/tasks/{tid}/purge"), Some(&token), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "POST", &format!("/api/tasks/{tid}/restore"), Some(&token), None).await.0, StatusCode::NOT_FOUND);
+
+        // 删除分组 -> 任务移入「无分组」 -> 重建同名组 -> 恢复旧组自动改名
+        let gid2 = req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":"重名组"}))).await.1["id"].as_i64().unwrap();
+        req(&r, "POST", "/api/tasks", Some(&token), Some(json!({"group_id":gid2,"title":"组任务"}))).await;
+        assert_eq!(req(&r, "DELETE", &format!("/api/groups/{gid2}"), Some(&token), None).await.0, StatusCode::OK);
+        req(&r, "POST", "/api/groups", Some(&token), Some(json!({"name":"重名组"}))).await;
+        let (s, v) = req(&r, "POST", &format!("/api/groups/{gid2}/restore"), Some(&token), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["renamed_to"], "重名组 (2)");
+
+        assert_eq!(req(&r, "DELETE", "/api/trash", Some(&token), None).await.0, StatusCode::OK);
+        let v = req(&r, "GET", "/api/trash", Some(&token), None).await.1;
+        assert!(v["groups"].as_array().unwrap().is_empty());
+        assert!(v["tasks"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn export_import_and_prompt_over_http() {
+        let r = app(test_state());
+        let token = get_admin_token(&r).await;
+
+        let v = req(&r, "GET", "/api/prompt", Some(&token), None).await.1;
+        assert_eq!(v["is_default"], true);
+        let v = req(&r, "PUT", "/api/prompt", Some(&token), Some(json!({"content":"协作规范：先写测试"}))).await.1;
+        assert_eq!(v["is_default"], false);
+        assert_eq!(v["content"], "协作规范：先写测试");
+
+        let doc = req(&r, "GET", "/api/export", Some(&token), None).await.1;
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["prompt"], "协作规范：先写测试");
+
+        // 导入空分组文档拒绝；导入合法文档合并分组与提示词
+        assert_eq!(req(&r, "POST", "/api/import", Some(&token), Some(json!({"version":1,"exported_at":"2026-01-01T00:00:00Z","groups":[]}))).await.0, StatusCode::BAD_REQUEST);
+
+        // 服务端（无 Tauri 句柄）不支持写入本机下载目录，返回 supported=false 让前端走浏览器下载
+        let v = req(&r, "POST", "/api/export/file", Some(&token), None).await.1;
+        assert_eq!(v["supported"], false);
+
+        let new_doc = json!({
+            "version": 1,
+            "exported_at": "2026-12-24T00:00:00Z",
+            "prompt": "新规范",
+            "groups": [{ "name": db::DEFAULT_GROUP, "description": "", "tasks": [
+                { "title": "导入的任务", "description": "", "status": "done", "due_at": null }
+            ] }]
+        });
+        let (s, v) = req(&r, "POST", "/api/import", Some(&token), Some(new_doc)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["groups_merged"], 1);
+        assert_eq!(v["tasks_imported"], 1);
+        assert_eq!(req(&r, "GET", "/api/prompt", Some(&token), None).await.1["content"], "新规范");
+
+        let v = req(&r, "PUT", "/api/prompt", Some(&token), Some(json!({"content":"   "}))).await.1;
+        assert_eq!(v["is_default"], true);
+    }
+
+    #[tokio::test]
+    async fn settings_and_password_change_sessions() {
+        let r = app(test_state());
+        let token1 = get_admin_token(&r).await;
+        let token2 = get_admin_token(&r).await;
+
+        let v = req(&r, "GET", "/api/settings", Some(&token1), None).await.1;
+        assert_eq!(v["port"], db::DEFAULT_PORT);
+        assert_eq!(v["effective_port"], 3999);
+
+        assert_eq!(req(&r, "PATCH", "/api/settings", Some(&token1), Some(json!({"port":1023}))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(req(&r, "PATCH", "/api/settings", Some(&token1), Some(json!({"port":0}))).await.0, StatusCode::BAD_REQUEST);
+        let (s, v) = req(&r, "PATCH", "/api/settings", Some(&token1), Some(json!({"port":18080,"webui_lan":false}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["port"], 18080);
+        assert_eq!(v["webui_lan"], false);
+
+        // 改密：短密码 400、旧密码错误 400、成功后保留当前 token 吊销其他会话
+        assert_eq!(req(&r, "POST", "/api/auth/password", Some(&token1), Some(json!({"old_password":"admin123","new_password":"ab"}))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(req(&r, "POST", "/api/auth/password", Some(&token1), Some(json!({"old_password":"bad","new_password":"newpass123"}))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(req(&r, "POST", "/api/auth/password", Some(&token1), Some(json!({"old_password":"admin123","new_password":"newpass123"}))).await.0, StatusCode::OK);
+
+        assert_eq!(req(&r, "GET", "/api/groups", Some(&token1), None).await.0, StatusCode::OK);
+        assert_eq!(req(&r, "GET", "/api/groups", Some(&token2), None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(req(&r, "POST", "/api/auth/login", None, Some(json!({"username":"admin","password":"admin123"}))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(login(&r, "admin", "newpass123").await.len(), 48);
+    }
+
+    #[tokio::test]
+    async fn bind_tokio_falls_back_when_port_occupied() {
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = occupied.local_addr().unwrap().port();
+        if p > 65525 {
+            return;
+        }
+        let (listener, actual) = bind_tokio(p, false).await.unwrap();
+        assert!(actual > p && actual <= p + 10);
+        assert!(listener.local_addr().unwrap().port() == actual);
+        drop(listener);
+        drop(occupied);
+
+        let (listener2, actual2) = bind_tokio(p, false).await.unwrap();
+        assert_eq!(actual2, p);
+        drop(listener2);
+    }
 }

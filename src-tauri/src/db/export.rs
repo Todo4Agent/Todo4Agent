@@ -239,4 +239,58 @@ mod tests {
         assert!(r.prompt_imported);
         assert!(get_custom_prompt(&c, other.id).unwrap().is_none());
     }
+
+    #[test]
+    fn import_same_new_group_twice_merges_and_skips_blank_groups() {
+        let (c, admin) = test_conn();
+        let doc: ExportDoc = serde_json::from_str(
+            r#"{
+                "version": 1,
+                "exported_at": "2026-12-24T00:00:00Z",
+                "groups": [
+                    { "name": " 同名新组 ", "tasks": [
+                        { "title": "T1", "description": "", "status": "done", "due_at": null },
+                        { "title": "T2", "status": "invalid-status" }
+                    ] },
+                    { "name": "同名新组", "tasks": [
+                        { "title": "T3", "description": "  前后空格  " }
+                    ] },
+                    { "name": "   ", "tasks": [
+                        { "title": "不应导入", "status": "pending" }
+                    ] }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let r = import_doc(&c, admin, &doc).unwrap();
+        assert_eq!(r.groups_created, 1);
+        assert_eq!(r.groups_merged, 1);
+        assert_eq!(r.tasks_imported, 3);
+        assert_eq!(r.tasks_skipped, 0);
+
+        let g = list_groups(&c, admin).unwrap().into_iter().find(|g| g.name == "同名新组").unwrap();
+        let tasks = list_tasks(&c, admin, Some(g.id)).unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks.iter().find(|t| t.title == "T1").unwrap().status, "done");
+        assert_eq!(tasks.iter().find(|t| t.title == "T2").unwrap().status, "pending");
+        assert_eq!(tasks.iter().find(|t| t.title == "T3").unwrap().description, "前后空格");
+    }
+
+    #[test]
+    fn export_excludes_archived_and_trashed_tasks_and_keeps_group_description() {
+        let (c, admin) = test_conn();
+        let gid = create_group(&c, admin, "导出组", "组备注").unwrap().id;
+        create_task(&c, admin, gid, "保留", "", None).unwrap();
+        let arc = create_task(&c, admin, gid, "归档", "", None).unwrap();
+        archive_task(&c, admin, arc.id).unwrap();
+        let del = create_task(&c, admin, gid, "删除", "", None).unwrap();
+        delete_task(&c, admin, del.id).unwrap();
+
+        let doc = export_all(&c, admin).unwrap();
+        let g = doc.groups.iter().find(|g| g.name == "导出组").unwrap();
+        assert_eq!(g.description, "组备注");
+        assert_eq!(g.tasks.len(), 1);
+        assert_eq!(g.tasks[0].title, "保留");
+    }
 }

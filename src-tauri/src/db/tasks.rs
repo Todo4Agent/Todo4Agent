@@ -139,7 +139,8 @@ pub fn reorder_tasks(
     tx.commit()
 }
 
-/// 局部更新任务；任务不存在、不属于该用户返回 Ok(None)
+/// 局部更新任务；任务不存在、不属于该用户返回 Ok(None)；
+/// 指定 group_id 时目标必须是本人未删除的活动分组，否则返回 QueryReturnedNoRows（不产生部分更新）
 pub fn update_task(
     conn: &Connection,
     user_id: i64,
@@ -191,6 +192,11 @@ pub fn update_task(
     ).optional()?.is_some();
     if !user_ok {
         return Ok(None);
+    }
+    if let Some(gid) = patch.group_id {
+        if !group_owned_by(conn, user_id, gid)? {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
     }
     vals.push(id.into());
     let row = conn
@@ -338,5 +344,80 @@ mod tests {
         let archived = list_archived(&c, admin).unwrap();
         assert_eq!(archived.len(), 1);
         assert_eq!(archived[0].id, t1.id);
+    }
+
+    #[test]
+    fn due_at_patch_deserialization_distinguishes_missing_null_and_value() {
+        let missing: TaskUpdate = serde_json::from_str("{}").unwrap();
+        assert!(missing.due_at.is_none());
+
+        let cleared: TaskUpdate = serde_json::from_str(r#"{"due_at":null}"#).unwrap();
+        assert_eq!(cleared.due_at, Some(None));
+
+        let set: TaskUpdate = serde_json::from_str(r#"{"due_at":"2026-12-31T12:00:00Z"}"#).unwrap();
+        assert_eq!(set.due_at.as_ref().and_then(|v| v.as_deref()), Some("2026-12-31T12:00:00Z"));
+
+        assert!(serde_json::from_str::<TaskUpdate>(r#"{"due_at":123}"#).is_err());
+    }
+
+    #[test]
+    fn update_task_validates_target_group() {
+        let (c, admin) = test_conn();
+        let other = create_user(&c, "move-target-user", "pass1234").unwrap();
+        let my_g = create_group(&c, admin, "我的组", "").unwrap();
+        let other_g = create_group(&c, other.id, "他人组", "").unwrap();
+        let trashed_g = create_group(&c, admin, "回收组", "").unwrap();
+        delete_group(&c, admin, trashed_g.id).unwrap();
+
+        let t = create_task(&c, admin, my_g.id, "原标题", "原描述", Some("2026-10-01T00:00:00Z")).unwrap();
+
+        // 移入他人分组 / 不存在的分组 / 回收站分组均拒绝，且不产生部分更新
+        for bad_target in [other_g.id, 999_999, trashed_g.id] {
+            let patch = TaskUpdate {
+                group_id: Some(bad_target),
+                title: Some("不应生效".to_string()),
+                ..Default::default()
+            };
+            assert_eq!(
+                update_task(&c, admin, t.id, &patch).unwrap_err(),
+                rusqlite::Error::QueryReturnedNoRows
+            );
+        }
+
+        let unchanged = list_tasks(&c, admin, Some(my_g.id)).unwrap();
+        assert_eq!(unchanged.len(), 1);
+        assert_eq!(unchanged[0].title, "原标题");
+        assert!(list_tasks(&c, other.id, Some(other_g.id)).unwrap().is_empty());
+
+        // 合法移动到本人其他活动分组正常生效
+        let target_ok = list_groups(&c, admin).unwrap().into_iter().find(|g| g.id != my_g.id).unwrap();
+        let moved = update_task(
+            &c,
+            admin,
+            t.id,
+            &TaskUpdate { group_id: Some(target_ok.id), ..Default::default() },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(moved.group_id, target_ok.id);
+    }
+
+    #[test]
+    fn cannot_create_or_reorder_tasks_in_trashed_group() {
+        let (c, admin) = test_conn();
+        let g = create_group(&c, admin, "将删组", "").unwrap();
+        let t = create_task(&c, admin, g.id, "随组移走", "", None).unwrap();
+        delete_group(&c, admin, g.id).unwrap();
+
+        assert!(!group_owned_by(&c, admin, g.id).unwrap());
+        assert_eq!(
+            create_task(&c, admin, g.id, "不应落库", "", None).unwrap_err(),
+            rusqlite::Error::QueryReturnedNoRows
+        );
+        assert_eq!(
+            reorder_tasks(&c, admin, g.id, &[t.id]).unwrap_err(),
+            rusqlite::Error::QueryReturnedNoRows
+        );
+        assert!(list_tasks(&c, admin, Some(g.id)).unwrap().is_empty());
     }
 }

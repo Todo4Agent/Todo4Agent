@@ -350,7 +350,7 @@ pub(super) fn call_tool(
                 Ok(Some(_)) => {}
                 Ok(None) => return tool_error(id, e("group-not-found")),
                 Err(err) if db::is_unique_violation(&err) => {
-                    tool_error(id, e("group-name-taken"))
+                    return tool_error(id, e("group-name-taken"))
                 }
                 Err(err) => return db_err(err),
             }
@@ -405,10 +405,13 @@ pub(super) fn call_tool(
             };
             let result = match db::list_tasks(conn, user_id, gid) {
                 Ok(mut v) => {
-                    // 包含归档时追加归档任务（按归档时间倒序）
+                    // 包含归档时追加归档任务（按归档时间倒序；指定分组时仅追加该分组的归档）
                     if include_archived {
                         match db::list_archived(conn, user_id) {
-                            Ok(a) => v.extend(a),
+                            Ok(a) => match gid {
+                                Some(g) => v.extend(a.into_iter().filter(|t| t.group_id == g)),
+                                None => v.extend(a),
+                            },
                             Err(err) => return db_err(err),
                         }
                     }
@@ -438,6 +441,7 @@ pub(super) fn call_tool(
                 .get("description")
                 .and_then(Value::as_str)
                 .unwrap_or("")
+                .trim()
                 .to_string();
             let due_at = args.get("due_at").and_then(Value::as_str).map(String::from);
             match db::create_task(conn, user_id, gid, &title, &description, due_at.as_deref()) {
@@ -473,7 +477,7 @@ pub(super) fn call_tool(
             }
             if let Some(v) = args.get("description") {
                 match v.as_str() {
-                    Some(s) => patch.description = Some(s.to_string()),
+                    Some(s) => patch.description = Some(s.trim().to_string()),
                     None => {
                         return tool_error(
                             id,
@@ -503,6 +507,7 @@ pub(super) fn call_tool(
             match db::update_task(conn, user_id, tid, &patch) {
                 Ok(Some(task)) => tool_result(id, json!(task).to_string()),
                 Ok(None) => tool_error(id, e("task-not-found")),
+                Err(rusqlite::Error::QueryReturnedNoRows) => tool_error(id, e("group-not-found")),
                 Err(err) => db_err(err),
             }
         }
