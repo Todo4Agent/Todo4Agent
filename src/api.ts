@@ -1,4 +1,5 @@
 import { i18n, locale } from './i18n'
+import { exportFileNameOf } from './task-utils'
 import type {
   AuthStatus,
   ExportDoc,
@@ -252,9 +253,7 @@ export function restartApp(): Promise<{ restarting: boolean }> {
 
 /** 导出文件名（本地日期时间戳，避免覆盖同日多次导出；与后端写入下载目录的命名一致） */
 export function exportFileName(): string {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `todo4agent-export-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`
+  return exportFileNameOf(new Date())
 }
 
 /** 桌面模式：导出并写入系统下载目录，返回完整路径；serve 模式返回 supported=false（前端回退浏览器下载） */
@@ -262,13 +261,15 @@ export function exportSaveFile(): Promise<{ supported: boolean; path?: string; n
   return request<{ supported: boolean; path?: string; name?: string }>('/export/file', { method: 'POST' })
 }
 
-/** 导出 JSON 并触发浏览器下载 */
-export function downloadExport(doc: ExportDoc): void {
+/** 导出 JSON 并触发浏览器下载，返回实际使用的文件名 */
+export function downloadExport(doc: ExportDoc): string {
+  const name = exportFileName()
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = exportFileName()
+  a.download = name
   a.click()
   URL.revokeObjectURL(url)
+  return name
 }

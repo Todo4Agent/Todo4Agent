@@ -14,6 +14,7 @@ import {
   updateSettings,
 } from '../api'
 import type { ExportDoc } from '../types'
+import { parseImportJson } from '../task-utils'
 import packageJson from '../../package.json'
 import ConfirmDialog from './ConfirmDialog.vue'
 import InfoTip from './InfoTip.vue'
@@ -45,8 +46,8 @@ async function onExport() {
       return
     }
     const doc = await exportDoc()
-    downloadExport(doc)
-    emit('notify', t('settings.exportDownloaded', { name: exportFileName() }))
+    const name = downloadExport(doc)
+    emit('notify', t('settings.exportDownloaded', { name }))
   } catch (e) {
     emit('error', (e as Error).message)
   } finally {
@@ -64,8 +65,7 @@ function onPickImport() {
     if (!file) return
     let doc: ExportDoc
     try {
-      doc = JSON.parse(await file.text())
-      if (!Array.isArray(doc.groups)) throw new Error('missing groups')
+      doc = parseImportJson(await file.text())
     } catch (e) {
       emit('error', t('settings.invalidFile'))
       return

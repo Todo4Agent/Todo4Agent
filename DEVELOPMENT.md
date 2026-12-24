@@ -93,6 +93,7 @@ Todo4Agent/
 | `pnpm tauri build`                       | 打包当前平台安装包                                                           |
 | `cargo test`（src-tauri 下）             | 运行全部 Rust 测试：各模块 `#[cfg(test)]` 单元测试（含 axum `oneshot` HTTP 接口测试）与 `tests/` 集成测试 |
 | `cargo test --test mcp_stdio`（src-tauri 下） | 仅运行 MCP stdio 子进程端到端测试（真实启动二进制收发 JSON-RPC）                |
+| `pnpm test:web` | 运行前端纯函数单元测试（Node 内置 `node --test` 直接执行 `.ts` 模块，无需额外依赖） |
 | `.\run.ps1 [-Web\|-Serve\|-Mcp\|-Build]` | 开发一键启动：默认桌面模式，参数切换模式，自动处理终端编码                   |
 | `.\version.ps1`                          | 将 package.json 版本同步到 tauri.conf.json 与 Cargo.toml / Cargo.lock（含 MSI 数字版本） |
 | `.\tag.ps1`                              | 按版本号打 tag 并推送，触发发布流水线（`-beta.N` 后缀为 prerelease）         |
@@ -120,6 +121,10 @@ Todo4Agent/
   stdin/stdout 上逐条交互（断言响应 `id` 一一对应，可捕获漏 `return` 导致的一请求多响应），覆盖全部工具、
   锁定原子拒绝、多用户隔离、`TODO4AGENT_LANG` 强制语言优先级。注意集成测试运行的是非 `cfg(test)` 二进制，
   PBKDF2 走正式 60 万次迭代，单次进程启动登录约数秒属正常现象；测试数据库放系统临时目录并在 `Drop` 清理。
+- 前端单元测试位于 `tests/*.test.mjs`，由 `pnpm test:web` 调用 Node 内置测试运行器执行（Node ≥ 22.18 原生类型擦除，
+  测试文件只写可擦除 TS 语法且不依赖 DOM）。可测的纯逻辑抽到无 Vue 依赖的 `src/routes.ts`（路径解析与生成）与
+  `src/task-utils.ts`（排序、逾期判定、ISO 与本地时间互转、任务输入构造、导入 JSON 校验、导出文件名）中，
+  组件内只做绑定；输入法回车逻辑在 `src/ime.ts` 一并覆盖。
 - 任务更新边界约定（HTTP / MCP / DB 一致）：`due_at` 显式 `null` 清空、字段缺省不修改（`TaskUpdate.due_at`
   自定义反序列化）；`group_id` 目标必须是本人未删除的活动分组（先校验任务归属再校验目标分组，越权任务返回
   404 / 工具不存在，目标分组非法返回 400 / `group-not-found`）；描述字段统一 trim；MCP `task_list` 的
@@ -129,10 +134,17 @@ WebUI 与桌面端必须共享同一套功能与数据，禁止出现两套业�
 3000 端口（被占用时顺延至 3010），生产环境 WebUI 即该端口；开发环境 Vite 监听 3001，
 将 `/api` 代理到后端。桌面端窗口在开发模式加载 Vite（3001），生产模式加载后端 WebUI（3000）。
 
-前端页面由路径标识（App.vue 内实现，无路由库）：`/group/{id}` 为清单组，`/archive`、
-`/trash`、`/mcp`、`/prompt`、`/settings` 为对应页面，其余路径回退默认视图；视图切换
-`pushState` 写入地址栏，刷新 / 前进 / 后退按路径恢复。前端路径不带 `/api` 前缀，与
-`/api/*` 接口（axum 优先匹配）互不影响；未命中的静态路径由后端回退 index.html（SPA）。
+前端页面由路径标识（解析与生成纯函数在 `src/routes.ts`，状态与 `pushState` 同步在 `App.vue`，无路由库）：
+`/group/{id}`（正整数 id）为清单组，`/archive`、`/trash`、`/mcp`、`/prompt`、`/settings` 为对应页面，其余路径回退默认视图；
+视图切换 `pushState` 写入地址栏，刷新 / 前进 / 后退按路径恢复。前端路径不带 `/api` 前缀，与
+`/api/*` 接口（axum 优先匹配）互不影响；未命中的 `/api/*` 返回 404 JSON，其余未命中静态路径由后端回退 index.html（SPA）。
+
+### 官网文档与更新日志
+
+更新日志与用户文档不在本仓库维护，位于官网仓库 `Todo4Agent.github.io`（本地常见路径 `E:\Todo4Agent.github.io`，
+VitePress 站点，中英文一一对应：`changelog.md` 与 `en/changelog.md`、根目录各 `*.md` 与 `en/*.md`）。更新功能后：
+修改官网仓库的中文 `changelog.md` 与各对应中文/英文文档页，运行 `pnpm docs:build` 校验死链；本仓库的 `CHANGELOG.md`
+只保留指向官网链接的说明，不要写本地条目。
 
 ## 6. 数据库设计（草案）
 

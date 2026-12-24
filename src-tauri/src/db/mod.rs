@@ -598,4 +598,35 @@ mod tests {
         drop(c);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn two_connections_share_db_changes_immediately() {
+        let path = std::env::temp_dir().join(format!(
+            "todo4agent-shared-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        {
+            let c1 = open(&path).unwrap();
+            let c2 = open(&path).unwrap();
+            let fk: i64 = c1.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+            assert_eq!(fk, 1, "每个数据库连接都应启用外键约束");
+            let admin: i64 = c1.query_row("SELECT id FROM users WHERE username='admin'", [], |r| r.get(0)).unwrap();
+
+            let token = issue_session(&c1, admin).unwrap();
+            assert_eq!(session_user_id(&c2, &token).unwrap(), Some(admin));
+            delete_session(&c2, &token).unwrap();
+            assert_eq!(session_user_id(&c1, &token).unwrap(), None);
+
+            let gid = list_groups(&c1, admin).unwrap()[0].id;
+            let t = create_task(&c1, admin, gid, "跨连接任务", "", None).unwrap();
+            assert_eq!(list_tasks(&c2, admin, Some(gid)).unwrap().len(), 1);
+
+            set_group_locked(&c2, admin, gid, true).unwrap();
+            assert_eq!(group_lock_info(&c1, admin, gid).unwrap(), Some((DEFAULT_GROUP.to_string(), true)));
+            delete_task(&c2, admin, t.id).unwrap();
+            assert!(list_tasks(&c1, admin, Some(gid)).unwrap().is_empty());
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 }

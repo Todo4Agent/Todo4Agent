@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import type { Group, Task } from '../types'
 import { NO_GROUP_NAME } from '../types'
 import { dateLocale } from '../i18n'
+import { isTaskOverdue } from '../task-utils'
 
 defineProps<{
   /** 回收站中的分组 */
@@ -40,11 +41,9 @@ function groupNameOf(groupId: number, activeGroups: Group[]): string {
   return g.name === NO_GROUP_NAME ? t('groups.noGroup') : g.name
 }
 
-/** 未完成且已过期（与普通清单的判定一致） */
+/** 未完成且已过期（与普通清单共用 isTaskOverdue） */
 function overdue(task: Task): boolean {
-  if (!task.due_at || task.status === 'done') return false
-  const d = new Date(task.due_at)
-  return !isNaN(d.getTime()) && d.getTime() < Date.now()
+  return isTaskOverdue(task)
 }
 </script>
 

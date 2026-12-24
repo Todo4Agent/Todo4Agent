@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Group, Task, TaskInput } from '../types'
 import { onEnterSubmit } from '../ime'
+import { buildTaskInput, isoToLocalInput } from '../task-utils'
 
 const props = defineProps<{
   modelValue: boolean
@@ -24,14 +25,6 @@ const title = ref('')
 const description = ref('')
 const dueLocal = ref('')
 
-/** ISO 时间 → 本地 datetime-local 输入值 */
-function isoToLocal(iso: string): string {
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 watch(
   () => props.modelValue,
   (open) => {
@@ -39,20 +32,19 @@ watch(
     const t = props.task
     title.value = t?.title ?? ''
     description.value = t?.description ?? ''
-    dueLocal.value = t?.due_at ? isoToLocal(t.due_at) : ''
+    dueLocal.value = t?.due_at ? isoToLocalInput(t.due_at) : ''
     groupId.value = t?.group_id ?? props.defaultGroupId ?? props.groups[0]?.id ?? null
   },
 )
 
 function save() {
-  const g = groupId.value
-  if (g == null || !title.value.trim()) return
-  const input: TaskInput = {
-    group_id: g,
-    title: title.value.trim(),
-    description: description.value.trim(),
-    due_at: dueLocal.value ? new Date(dueLocal.value).toISOString() : null,
-  }
+  const input = buildTaskInput({
+    groupId: groupId.value,
+    title: title.value,
+    description: description.value,
+    dueLocal: dueLocal.value,
+  })
+  if (!input) return
   emit('save', input)
   emit('update:modelValue', false)
 }

@@ -726,4 +726,67 @@ mod tests {
         assert_eq!(actual2, p);
         drop(listener2);
     }
+
+    #[test]
+    fn bearer_token_extraction_rules() {
+        let mut h = HeaderMap::new();
+        assert_eq!(bearer_token(&h), None);
+        h.insert(header::AUTHORIZATION, "bearer abc".parse().unwrap());
+        assert_eq!(bearer_token(&h), None);
+        h.insert(header::AUTHORIZATION, "Basic abc".parse().unwrap());
+        assert_eq!(bearer_token(&h), None);
+        h.insert(header::AUTHORIZATION, "Bearer token-123".parse().unwrap());
+        assert_eq!(bearer_token(&h), Some("token-123"));
+        h.insert(header::AUTHORIZATION, axum::http::HeaderValue::from_bytes(b"Bearer \x80").unwrap());
+        assert_eq!(bearer_token(&h), None);
+    }
+
+    #[tokio::test]
+    async fn restart_endpoint_signals_shutdown_and_respawn_in_serve_mode() {
+        let (conn, _admin) = db::test_conn();
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let respawn = Arc::new(AtomicBool::new(false));
+        let st = Arc::new(AppState {
+            db: Mutex::new(conn),
+            effective_port: 3998,
+            app_handle: None,
+            shutdown,
+            respawn: respawn.clone(),
+        });
+        let r = app(st);
+
+        let (s, _) = req(&r, "POST", "/api/app/restart", None, None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+        let token = get_admin_token(&r).await;
+        let (s, v) = req(&r, "POST", "/api/app/restart", Some(&token), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v, json!({ "restarting": true }));
+        assert!(!respawn.load(Ordering::SeqCst), "响应应立即返回，延迟触发重启");
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), shutdown_rx.changed())
+            .await
+            .expect("停机信号应在延迟后触发")
+            .expect("watch 通道应保持开启");
+        assert!(*shutdown_rx.borrow());
+        assert!(respawn.load(Ordering::SeqCst), "serve 模式重启标记应置位");
+    }
+
+    #[tokio::test]
+    async fn import_prompt_null_keeps_existing_prompt() {
+        let r = app(test_state());
+        let token = get_admin_token(&r).await;
+        req(&r, "PUT", "/api/prompt", Some(&token), Some(json!({ "content": "保留的提示词" }))).await;
+
+        let doc = json!({
+            "version": 1,
+            "exported_at": "2026-12-24T00:00:00Z",
+            "prompt": null,
+            "groups": [{ "name": "导入组", "tasks": [] }]
+        });
+        let (s, v) = req(&r, "POST", "/api/import", Some(&token), Some(doc)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["prompt_imported"], false);
+        assert_eq!(req(&r, "GET", "/api/prompt", Some(&token), None).await.1["content"], "保留的提示词");
+    }
 }

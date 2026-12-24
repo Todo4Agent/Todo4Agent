@@ -15,6 +15,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test:web": "node --test tests/*.test.mjs",
     "tauri": "tauri",
     "backend": "cargo run --manifest-path src-tauri/Cargo.toml -- serve",
     "mcp": "cargo run --manifest-path src-tauri/Cargo.toml -- mcp"
